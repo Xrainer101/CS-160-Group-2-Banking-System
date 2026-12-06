@@ -1,0 +1,402 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Transfer screen that uses the team backend (the same accounts as the website).
+     TransferActivity loads the accounts with ApiClient and sends the transfer to /api/transfers. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/main"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/white"
+    android:orientation="vertical">
+
+    <include layout="@layout/view_screen_header" />
+
+    <ScrollView
+        android:id="@+id/scrollContent"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/page_bg"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:paddingBottom="24dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                style="@style/SectionLabel"
+                android:layout_marginTop="8dp"
+                android:text="TRANSFER" />
+
+            <TextView
+                style="@style/SectionTitle"
+                android:text="Move money"
+                android:textSize="24sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Uses your online banking accounts, so transfers also show up on the website."
+                android:textColor="@color/text_gray"
+                android:textSize="14sp" />
+
+            <!-- Shown while loading, or with a message if the accounts couldn't load -->
+            <TextView
+                android:id="@+id/textLoading"
+                style="@style/HintText"
+                android:layout_marginTop="16dp"
+                android:text="Loading your accounts…" />
+
+            <Button
+                android:id="@+id/buttonRetry"
+                style="@style/OutlineButton"
+                android:layout_width="match_parent"
+                android:layout_marginTop="8dp"
+                android:text="Try again"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/groupForm"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="22dp"
+                android:visibility="gone">
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:text="From" />
+
+                <FrameLayout
+                    style="@style/SpinnerBox"
+                    android:layout_marginBottom="16dp">
+
+                    <Spinner
+                        android:id="@+id/spinnerFrom"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:contentDescription="Account to send from" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:text="Send to" />
+
+                <RadioGroup
+                    android:id="@+id/radioSendTo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:orientation="vertical">
+
+                    <RadioButton
+                        android:id="@+id/radioOwn"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="My account"
+                        android:textColor="@color/text_dark" />
+
+                    <RadioButton
+                        android:id="@+id/radioCustomer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Another customer"
+                        android:textColor="@color/text_dark" />
+
+                    <RadioButton
+                        android:id="@+id/radioExternal"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="My account at another bank"
+                        android:textColor="@color/text_dark" />
+                </RadioGroup>
+
+                <!-- My account -->
+                <FrameLayout
+                    android:id="@+id/groupOwn"
+                    style="@style/SpinnerBox"
+                    android:layout_marginBottom="16dp">
+
+                    <Spinner
+                        android:id="@+id/spinnerTo"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:contentDescription="Account to send to" />
+                </FrameLayout>
+
+                <!-- Another customer: their 10-digit account number, typed twice -->
+                <LinearLayout
+                    android:id="@+id/groupCustomer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        style="@style/FieldLabel"
+                        android:labelFor="@id/editCustomerAccount"
+                        android:text="Their account number" />
+
+                    <EditText
+                        android:id="@+id/editCustomerAccount"
+                        style="@style/FieldInput"
+                        android:hint="10 digits"
+                        android:importantForAutofill="no"
+                        android:inputType="number"
+                        android:maxLength="10" />
+
+                    <TextView
+                        style="@style/FieldLabel"
+                        android:labelFor="@id/editCustomerAccountConfirm"
+                        android:text="Account number again" />
+
+                    <EditText
+                        android:id="@+id/editCustomerAccountConfirm"
+                        style="@style/FieldInput"
+                        android:hint="10 digits"
+                        android:importantForAutofill="no"
+                        android:inputType="number"
+                        android:maxLength="10" />
+                </LinearLayout>
+
+                <!-- Another bank: accounts saved for this user on the backend -->
+                <LinearLayout
+                    android:id="@+id/groupExternal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <FrameLayout
+                        android:id="@+id/boxExternal"
+                        style="@style/SpinnerBox"
+                        android:layout_marginBottom="16dp">
+
+                        <Spinner
+                            android:id="@+id/spinnerExternal"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:contentDescription="Other bank account to send to" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/textNoExternal"
+                        style="@style/HintText"
+                        android:layout_marginBottom="16dp"
+                        android:text="You don't have any accounts at other banks saved yet."
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/buttonAddExternal"
+                        style="@style/OutlineButton"
+                        android:layout_width="match_parent"
+                        android:layout_marginBottom="16dp"
+                        android:text="Add a bank account" />
+
+                    <!-- Save a new account at another bank (also shows on the website) -->
+                    <LinearLayout
+                        android:id="@+id/groupAddExternal"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="16dp"
+                        android:background="@drawable/bg_input"
+                        android:orientation="vertical"
+                        android:padding="14dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editBankName"
+                            android:text="Bank name" />
+
+                        <EditText
+                            android:id="@+id/editBankName"
+                            style="@style/FieldInput"
+                            android:hint="e.g. Chase"
+                            android:importantForAutofill="no"
+                            android:inputType="textCapWords"
+                            android:maxLength="120" />
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editHolderName"
+                            android:text="Name on the account" />
+
+                        <EditText
+                            android:id="@+id/editHolderName"
+                            style="@style/FieldInput"
+                            android:hint="Your full name"
+                            android:importantForAutofill="no"
+                            android:inputType="textPersonName|textCapWords"
+                            android:maxLength="120" />
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editExtRouting"
+                            android:text="Routing number" />
+
+                        <EditText
+                            android:id="@+id/editExtRouting"
+                            style="@style/FieldInput"
+                            android:hint="9 digits"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:maxLength="9" />
+
+                        <TextView
+                            android:id="@+id/textExtRoutingCheck"
+                            style="@style/HintText"
+                            android:layout_marginTop="-8dp"
+                            android:layout_marginBottom="12dp"
+                            android:visibility="gone" />
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editExtAccount"
+                            android:text="Account number" />
+
+                        <EditText
+                            android:id="@+id/editExtAccount"
+                            style="@style/FieldInput"
+                            android:hint="4 to 17 digits"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:maxLength="17" />
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editExtAccountConfirm"
+                            android:text="Account number again" />
+
+                        <EditText
+                            android:id="@+id/editExtAccountConfirm"
+                            style="@style/FieldInput"
+                            android:hint="4 to 17 digits"
+                            android:importantForAutofill="no"
+                            android:inputType="number"
+                            android:maxLength="17" />
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:text="Account type" />
+
+                        <RadioGroup
+                            android:id="@+id/radioExtType"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/radioExtChecking"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="Checking"
+                                android:textColor="@color/text_dark" />
+
+                            <RadioButton
+                                android:id="@+id/radioExtSavings"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Savings"
+                                android:textColor="@color/text_dark" />
+                        </RadioGroup>
+
+                        <TextView
+                            style="@style/FieldLabel"
+                            android:labelFor="@id/editExtNickname"
+                            android:text="Nickname (optional)" />
+
+                        <EditText
+                            android:id="@+id/editExtNickname"
+                            style="@style/FieldInput"
+                            android:hint="e.g. My Chase savings"
+                            android:importantForAutofill="no"
+                            android:inputType="textCapSentences"
+                            android:maxLength="80" />
+
+                        <TextView
+                            android:id="@+id/textExtError"
+                            style="@style/ErrorText" />
+
+                        <Button
+                            android:id="@+id/buttonSaveExternal"
+                            style="@style/PrimaryButton"
+                            android:text="Save bank account" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:text="When" />
+
+                <RadioGroup
+                    android:id="@+id/radioWhen"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/radioNow"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:checked="true"
+                        android:text="Now"
+                        android:textColor="@color/text_dark" />
+
+                    <RadioButton
+                        android:id="@+id/radioOnDate"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="On a date"
+                        android:textColor="@color/text_dark" />
+                </RadioGroup>
+
+                <!-- Tapping this opens a date picker -->
+                <TextView
+                    android:id="@+id/textSendDate"
+                    style="@style/FieldInput"
+                    android:clickable="true"
+                    android:contentDescription="Send date"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:hint="Choose a date"
+                    android:visibility="gone" />
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:labelFor="@id/editAmount"
+                    android:text="Amount" />
+
+                <EditText
+                    android:id="@+id/editAmount"
+                    style="@style/FieldInput"
+                    android:hint="$0.00"
+                    android:importantForAutofill="no"
+                    android:inputType="numberDecimal" />
+
+                <TextView
+                    android:id="@+id/textError"
+                    style="@style/ErrorText" />
+
+                <Button
+                    android:id="@+id/buttonSend"
+                    style="@style/PrimaryButton"
+                    android:text="Transfer now" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

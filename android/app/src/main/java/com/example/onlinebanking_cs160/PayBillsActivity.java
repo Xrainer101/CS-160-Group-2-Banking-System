@@ -7,7 +7,6 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
@@ -22,35 +21,34 @@ import java.util.concurrent.Executors;
 
 import database.Account;
 import database.DatabaseManager;
-import database.OperationResult;
-import database.ScheduledPayment;
 
 /**
- * Schedule one-time or repeating bills, and see / edit / stop / retry upcoming bills and
- * scheduled transfers (transfers are set up on the Transfer screen and listed here too).
+ * Pay Bills: schedule a bill (once, weekly or monthly) and see the upcoming ones. Bills are saved
+ * on the team backend (BankApi), so they're the same ones the website shows, and the backend pays
+ * them on their date. Failed payments can be tried again; any bill can be cancelled.
  */
 public class PayBillsActivity extends AppCompatActivity {
+    private static final String[] FREQUENCY_LABELS = {"One time", "Every week", "Every month"};
+    private static final String[] FREQUENCIES = {"once", "weekly", "monthly"};
+
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
-    private DatabaseManager databaseManager;
-    private long userId;
-
+    private SessionManager session;
     private List<Account> accounts = new ArrayList<>();
-    private String dueDate = DatabaseManager.today(); // "yyyy-MM-dd"
-    /** The bill/transfer being edited, or null when the form is for a new bill. */
-    private ScheduledPayment editing;
+    private String paymentDate = DatabaseManager.today();
 
-    private TextView textFormTitle;
-    private TextView textFormSubtitle;
-    private TextView labelPayee;
-    private TextView labelDate;
+    private TextView textLoading;
+    private Button buttonRetry;
+    private View groupForm;
+    private View groupUpcoming;
     private EditText editPayee;
     private EditText editAmount;
+    private EditText editMemo;
+    private Spinner spinnerCategory;
     private Spinner spinnerFrom;
+    private Spinner spinnerFrequency;
     private TextView textDate;
-    private RepeatPicker repeatPicker;
     private TextView textError;
     private Button buttonSchedule;
-    private Button buttonCancelEdit;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,294 +57,324 @@ public class PayBillsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_pay_bills);
         Ui.setUpScreen(this, "Pay Bills");
 
-        SessionManager session = new SessionManager(this);
-        if (!session.isLoggedIn()) {
+        session = new SessionManager(this);
+        if (!session.isLoggedIn() || session.getToken() == null) {
             Ui.goToLogin(this);
             return;
         }
-        userId = session.getUserId();
-        databaseManager = DatabaseManager.getInstance(this);
 
-        textFormTitle = findViewById(R.id.textFormTitle);
-        textFormSubtitle = findViewById(R.id.textFormSubtitle);
-        labelPayee = findViewById(R.id.labelPayee);
-        labelDate = findViewById(R.id.labelDate);
+        textLoading = findViewById(R.id.textLoading);
+        buttonRetry = findViewById(R.id.buttonRetry);
+        groupForm = findViewById(R.id.groupForm);
+        groupUpcoming = findViewById(R.id.groupUpcoming);
         editPayee = findViewById(R.id.editPayee);
         editAmount = findViewById(R.id.editAmount);
+        editMemo = findViewById(R.id.editMemo);
+        spinnerCategory = findViewById(R.id.spinnerCategory);
         spinnerFrom = findViewById(R.id.spinnerFrom);
+        spinnerFrequency = findViewById(R.id.spinnerFrequency);
         textDate = findViewById(R.id.textDate);
         textError = findViewById(R.id.textError);
         buttonSchedule = findViewById(R.id.buttonSchedule);
-        buttonCancelEdit = findViewById(R.id.buttonCancelEdit);
 
-        repeatPicker = new RepeatPicker(this, () -> dueDate, "Paid");
-        showDate();
-        textDate.setOnClickListener(v -> Ui.pickDate(this, dueDate, date -> {
-            dueDate = date;
-            showDate();
+        spinnerCategory.setAdapter(adapter(BankApi.BILL_CATEGORIES));
+        spinnerFrequency.setAdapter(adapter(FREQUENCY_LABELS));
+        textDate.setText(Ui.friendlyDueDate(paymentDate));
+        textDate.setOnClickListener(v -> Ui.pickDate(this, paymentDate, date -> {
+            paymentDate = date;
+            textDate.setText(Ui.friendlyDueDate(date));
         }));
-        buttonSchedule.setOnClickListener(v -> save());
-        buttonCancelEdit.setOnClickListener(v -> stopEditing());
-
-        load();
+        buttonRetry.setOnClickListener(v -> load());
+        buttonSchedule.setOnClickListener(v -> onSchedule());
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (session != null && session.getToken() != null) load();
+    }
+
+    // ------------------------------------------------------------------
+    // Loading
+    // ------------------------------------------------------------------
+
     private void load() {
+        textLoading.setText("Loading your accounts and bills…");
+        textLoading.setVisibility(View.VISIBLE);
+        buttonRetry.setVisibility(View.GONE);
+        String token = session.getToken();
         executorService.execute(() -> {
-            List<Account> loadedAccounts = databaseManager.getAccountsForUser(userId);
-            List<ScheduledPayment> payments = databaseManager.getUpcomingPayments(userId);
+            List<Account> loadedAccounts = null;
+            List<BankApi.Bill> bills = null;
+            Exception problem = null;
+            try {
+                BankApi.processDue(token); // pay anything that's due before showing the list
+                loadedAccounts = BankApi.loadOverview(token).accounts;
+                bills = BankApi.loadBills(token);
+            } catch (Exception e) {
+                problem = e;
+            }
+            List<Account> finalAccounts = loadedAccounts;
+            List<BankApi.Bill> finalBills = bills;
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                accounts = loadedAccounts;
-                List<String> labels = new ArrayList<>();
-                for (Account a : accounts) labels.add(Ui.accountLabel(a));
-                int keep = spinnerFrom.getSelectedItemPosition();
-                ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_spinner, labels);
-                adapter.setDropDownViewResource(R.layout.item_spinner);
-                spinnerFrom.setAdapter(adapter);
-                if (keep >= 0 && keep < labels.size()) spinnerFrom.setSelection(keep);
-                showPayments(payments);
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) {
+                        loginExpired();
+                        return;
+                    }
+                    textLoading.setText(BankApi.problemText(finalProblem, "Your bills couldn't be loaded."));
+                    buttonRetry.setVisibility(View.VISIBLE);
+                    return;
+                }
+                textLoading.setVisibility(View.GONE);
+                showAccounts(finalAccounts);
+                showBills(finalBills);
             });
         });
     }
 
-    private void showPayments(List<ScheduledPayment> payments) {
+    private void showAccounts(List<Account> loaded) {
+        long chosenId = selectedAccountId();
+        accounts = new ArrayList<>();
+        for (Account account : loaded) {
+            if (account.isActive()) accounts.add(account);
+        }
+        List<String> labels = new ArrayList<>();
+        int select = 0;
+        for (int i = 0; i < accounts.size(); i++) {
+            labels.add(Ui.accountLabel(accounts.get(i)));
+            if (accounts.get(i).getAccountId() == chosenId) select = i;
+        }
+        spinnerFrom.setAdapter(adapter(labels.toArray(new String[0])));
+        if (!accounts.isEmpty()) spinnerFrom.setSelection(select);
+
+        groupForm.setVisibility(View.VISIBLE);
+        if (accounts.isEmpty()) {
+            showError("Open an account first so there's somewhere to pay bills from.");
+            buttonSchedule.setEnabled(false);
+        } else {
+            buttonSchedule.setEnabled(true);
+        }
+    }
+
+    private void showBills(List<BankApi.Bill> bills) {
+        List<BankApi.Bill> upcoming = new ArrayList<>();
+        for (BankApi.Bill bill : bills) {
+            if (bill.isUpcoming()) upcoming.add(bill);
+        }
+        upcoming.sort((a, b) -> a.payment.getDueDate().compareTo(b.payment.getDueDate()));
+
+        groupUpcoming.setVisibility(View.VISIBLE);
         LinearLayout container = findViewById(R.id.paymentsContainer);
         container.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(this);
-        for (int i = 0; i < payments.size(); i++) {
-            ScheduledPayment p = payments.get(i);
-            View row = Ui.paymentRow(inflater, container, p, i > 0);
-            row.setOnClickListener(v -> onPaymentTapped(p));
+        for (int i = 0; i < upcoming.size(); i++) {
+            BankApi.Bill bill = upcoming.get(i);
+            View row = Ui.paymentRow(inflater, container, bill.payment, i > 0);
+            row.setOnClickListener(v -> showBillOptions(bill));
             container.addView(row);
         }
-        findViewById(R.id.textNoPayments).setVisibility(payments.isEmpty() ? View.VISIBLE : View.GONE);
-    }
-
-    private void showDate() {
-        textDate.setText(Ui.friendlyDueDate(dueDate));
-        repeatPicker.refresh();
+        findViewById(R.id.textNoPayments).setVisibility(upcoming.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     // ------------------------------------------------------------------
-    // New bill, or saving an edit
+    // Scheduling
     // ------------------------------------------------------------------
 
-    private void save() {
+    private void onSchedule() {
         textError.setVisibility(View.GONE);
-        boolean isTransfer = editing != null && editing.isTransfer();
         String payee = editPayee.getText().toString().trim();
-        if (!isTransfer && payee.isEmpty()) {
+        if (payee.isEmpty()) {
             editPayee.setError("Enter who you're paying");
             editPayee.requestFocus();
             return;
         }
         double amount = Ui.parseAmount(editAmount.getText().toString());
-        String problem = Double.isNaN(amount) ? "Enter an amount like 25 or 25.50" : DatabaseManager.checkAmount(amount);
-        if (problem != null) {
-            editAmount.setError(problem);
+        if (Double.isNaN(amount) || amount <= 0 || amount > 100000) {
+            editAmount.setError("Enter an amount between $0.01 and $100,000");
             editAmount.requestFocus();
             return;
         }
-        if (repeatPicker.validate() != null) return;
-        int i = spinnerFrom.getSelectedItemPosition();
-        if (i < 0 || i >= accounts.size()) {
-            showError("Open an account first so there's something to pay from.");
+        int accountIndex = spinnerFrom.getSelectedItemPosition();
+        if (accountIndex < 0 || accountIndex >= accounts.size()) {
+            showError("Choose the account to pay from.");
             return;
         }
-        Account from = accounts.get(i);
-        String frequency = repeatPicker.frequency();
-        int every = repeatPicker.every();
-        boolean once = ScheduledPayment.FREQUENCY_ONCE.equals(frequency);
-        boolean today = DatabaseManager.today().equals(dueDate);
+        if (paymentDate.compareTo(DatabaseManager.today()) < 0) {
+            showError("Choose today or a future payment date.");
+            return;
+        }
+        Account from = accounts.get(accountIndex);
+        String category = BankApi.BILL_CATEGORIES[Math.max(0, spinnerCategory.getSelectedItemPosition())];
+        int frequencyIndex = Math.max(0, spinnerFrequency.getSelectedItemPosition());
+        String frequency = FREQUENCIES[frequencyIndex];
+        String memo = editMemo.getText().toString().trim();
 
-        String what = isTransfer ? editing.getTitle() : "Pay " + Ui.money(amount) + " to " + payee;
-        String question = (editing != null ? "Save these changes?\n\n" : "")
-                + (isTransfer ? what + ", " + Ui.money(amount) : what) + " from your " + from.getDisplayName() + ".\n\n"
-                + Ui.scheduleSentence(frequency, every, dueDate);
-
+        String when = "once".equals(frequency) ? "on " + Ui.friendlyDueDate(paymentDate)
+                : FREQUENCY_LABELS[frequencyIndex].toLowerCase(java.util.Locale.US) + ", starting "
+                + Ui.friendlyDueDate(paymentDate);
         new AlertDialog.Builder(this)
-                .setTitle("Please confirm")
-                .setMessage(question)
-                .setPositiveButton(editing != null ? "Save" : today && once ? "Pay now" : "Schedule",
-                        (d, w) -> saveConfirmed(from, payee, amount, frequency, every, today))
+                .setTitle("Schedule this payment?")
+                .setMessage("Pay " + Ui.money(amount) + " to " + payee + " " + when + ", from your "
+                        + from.getDisplayName() + ".")
+                .setPositiveButton("Schedule", (d, w) -> schedule(from, payee, category, amount, frequency, memo))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void saveConfirmed(Account from, String payee, double amount, String frequency, int every, boolean today) {
+    private void schedule(Account from, String payee, String category, double amount, String frequency, String memo) {
         buttonSchedule.setEnabled(false);
-        String date = dueDate;
-        ScheduledPayment edited = editing;
+        String token = session.getToken();
+        String date = paymentDate;
         executorService.execute(() -> {
-            OperationResult result = edited != null
-                    ? databaseManager.updatePayment(userId, edited.getPaymentId(), from.getAccountNumber(),
-                            edited.isTransfer() ? null : payee, amount, date, frequency, every)
-                    : databaseManager.schedulePayment(userId, from.getAccountNumber(), payee, amount, date,
-                            frequency, every);
-            // Anything due today is paid straight away
-            DatabaseManager.PaymentRunResult run = result.success && today
-                    ? databaseManager.processDuePayments(userId) : null;
-
+            Exception problem = null;
+            try {
+                BankApi.scheduleBill(token, from.getAccountId(), payee, category, BankApi.amountText(amount),
+                        date, frequency, memo);
+                // A bill dated today is paid right away
+                if (DatabaseManager.today().equals(date)) BankApi.processDue(token);
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 buttonSchedule.setEnabled(true);
-                if (!result.success) {
-                    showError(result.message);
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) loginExpired();
+                    else showError(BankApi.problemText(finalProblem, "The payment couldn't be scheduled."));
                     return;
                 }
-                if (run != null && run.failed > 0) {
-                    showError("Today's payment couldn't be made. Check the list below for the reason.");
-                } else if (run != null && run.paid > 0) {
-                    Ui.toast(this, "Paid " + Ui.money(amount) + " today."
-                            + (ScheduledPayment.FREQUENCY_ONCE.equals(frequency) ? "" : " The next one is in the list below."));
-                } else {
-                    Ui.toast(this, result.message);
-                }
-                stopEditing();
+                Ui.toast(this, "Payment to " + payee + " scheduled.");
+                editPayee.setText("");
+                editAmount.setText("");
+                editMemo.setText("");
+                paymentDate = DatabaseManager.today();
+                textDate.setText(Ui.friendlyDueDate(paymentDate));
                 load();
             });
         });
     }
 
     // ------------------------------------------------------------------
-    // Edit mode
+    // Tapping a bill
     // ------------------------------------------------------------------
 
-    /** Fills the form with a scheduled bill/transfer so it can be changed. */
-    private void startEditing(ScheduledPayment p) {
-        editing = p;
-        textError.setVisibility(View.GONE);
-        textFormTitle.setText(p.isTransfer() ? "Edit transfer" : "Edit payment");
-        textFormSubtitle.setText(p.isTransfer()
-                ? "Change the amount, the account it comes from, the next date or how often it repeats. "
-                    + "To send it somewhere else, stop it and set up a new transfer."
-                : "Change who's paid, the amount, the account, the next date or how often it repeats.");
-        labelPayee.setText(p.isTransfer() ? "Sends to" : "Pay to");
-        editPayee.setText(p.getPayee());
-        editPayee.setEnabled(!p.isTransfer());
-        editAmount.setText(String.format(java.util.Locale.US, "%.2f", p.getAmount()));
-        for (int i = 0; i < accounts.size(); i++) {
-            if (accounts.get(i).getAccountNumber().equals(p.getAccountNumber())) spinnerFrom.setSelection(i);
+    private void showBillOptions(BankApi.Bill bill) {
+        boolean failed = "failed".equals(bill.backendStatus);
+        String details = Ui.money(bill.payment.getAmount()) + " to " + bill.payment.getPayee()
+                + " · " + bill.category
+                + (bill.payment.isRecurring() ? " · " + bill.payment.getFrequency() : "")
+                + "\nFrom " + bill.payment.getAccountDisplayName()
+                + (bill.payment.getMemo() == null ? "" : "\nMemo: " + bill.payment.getMemo())
+                + (failed && bill.payment.getFailureReason() != null
+                ? "\n\nThis payment failed: " + bill.payment.getFailureReason() : "");
+
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle(bill.payment.getPayee())
+                .setMessage(details)
+                .setNegativeButton("Close", null);
+        if (failed) {
+            dialog.setPositiveButton("Try again now", (d, w) -> retry(bill));
         }
-        // A failed one's date has passed: start from today
-        dueDate = p.getDueDate().compareTo(DatabaseManager.today()) < 0 ? DatabaseManager.today() : p.getDueDate();
-        labelDate.setText(p.isRecurring() ? "Next payment on" : "Pay on");
-        repeatPicker.set(p.getFrequency(), p.getRepeatEvery());
-        showDate();
-        buttonSchedule.setText("Save changes");
-        buttonCancelEdit.setVisibility(View.VISIBLE);
-        ScrollView scroll = findViewById(R.id.scrollContent);
-        scroll.post(() -> scroll.smoothScrollTo(0, 0));
+        if ("pending".equals(bill.backendStatus)) {
+            dialog.setPositiveButton(bill.payment.isRecurring() ? "Stop this bill" : "Cancel payment",
+                    (d, w) -> confirmCancel(bill));
+        }
+        dialog.show();
     }
 
-    private void stopEditing() {
-        editing = null;
-        textFormTitle.setText("Pay a bill");
-        textFormSubtitle.setText("Pick a date and the money is paid from your account on that day.");
-        labelPayee.setText("Pay to");
-        labelDate.setText("Pay on");
-        editPayee.setEnabled(true);
-        editPayee.setText("");
-        editAmount.setText("");
-        dueDate = DatabaseManager.today();
-        repeatPicker.reset();
-        showDate();
-        buttonSchedule.setText("Schedule payment");
-        buttonCancelEdit.setVisibility(View.GONE);
-    }
-
-    // ------------------------------------------------------------------
-    // Tapping something in the list
-    // ------------------------------------------------------------------
-
-    private void onPaymentTapped(ScheduledPayment p) {
-        String title = p.getTitle() + " · " + Ui.money(p.getAmount());
-        String details = p.isFailed()
-                ? "This payment failed: " + p.getFailureReason()
-                : (p.isRecurring() ? p.getFrequencyText() + ". Next: " : "On ") + Ui.friendlyDueDate(p.getDueDate())
-                    + ", from " + p.getAccountDisplayName() + ".";
-
-        List<String> labels = new ArrayList<>();
-        List<Runnable> actions = new ArrayList<>();
-        if (p.isFailed()) {
-            labels.add("Try again now");
-            actions.add(() -> retry(p));
-        }
-        labels.add("Edit");
-        actions.add(() -> startEditing(p));
-        if (p.isFailed() && p.isRecurring()) {
-            labels.add("Skip this one");
-            actions.add(() -> skip(p));
-        }
-        labels.add(p.isRecurring() ? "Stop all future payments" : p.isFailed() ? "Remove" : "Cancel payment");
-        actions.add(() -> confirmCancel(p));
-
+    private void confirmCancel(BankApi.Bill bill) {
         new AlertDialog.Builder(this)
-                .setTitle(title + "\n" + details)
-                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
-                .setNegativeButton("Close", null)
+                .setTitle(bill.payment.isRecurring() ? "Stop paying " + bill.payment.getPayee() + "?" : "Cancel this payment?")
+                .setMessage(bill.payment.isRecurring()
+                        ? "No more payments will be made to " + bill.payment.getPayee() + "."
+                        : Ui.money(bill.payment.getAmount()) + " to " + bill.payment.getPayee() + " won't be paid.")
+                .setPositiveButton(bill.payment.isRecurring() ? "Stop bill" : "Cancel payment", (d, w) -> cancel(bill))
+                .setNegativeButton("Keep it", null)
                 .show();
     }
 
-    private void confirmCancel(ScheduledPayment p) {
-        String message = p.isRecurring()
-                ? p.getFrequencyText() + ", " + Ui.money(p.getAmount()) + ". Stopping cancels all future payments. "
-                    + "Payments already made stay in your history."
-                : "Cancel " + p.getTitle() + " (" + Ui.money(p.getAmount()) + ") on " + Ui.friendlyDueDate(p.getDueDate()) + "?";
-        new AlertDialog.Builder(this)
-                .setTitle(p.isRecurring() ? "Stop " + p.getTitle() + "?" : "Cancel this payment?")
-                .setMessage(message)
-                .setPositiveButton(p.isRecurring() ? "Stop payments" : "Cancel payment", (d, w) -> cancel(p))
-                .setNegativeButton("Keep", null)
-                .show();
-    }
-
-    private void retry(ScheduledPayment p) {
-        textError.setVisibility(View.GONE);
+    private void cancel(BankApi.Bill bill) {
+        String token = session.getToken();
         executorService.execute(() -> {
-            OperationResult result = databaseManager.retryPayment(userId, p.getPaymentId());
+            Exception problem = null;
+            try {
+                BankApi.cancelBill(token, bill.id);
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (result.success) {
-                    Ui.toast(this, result.message);
-                } else {
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) loginExpired();
+                    else Ui.toast(this, BankApi.problemText(finalProblem, "The bill couldn't be cancelled."));
+                    return;
+                }
+                Ui.toast(this, "Payment to " + bill.payment.getPayee() + " cancelled.");
+                load();
+            });
+        });
+    }
+
+    private void retry(BankApi.Bill bill) {
+        String token = session.getToken();
+        executorService.execute(() -> {
+            String failure = null;
+            Exception problem = null;
+            try {
+                failure = BankApi.retryBill(token, bill.occurrenceId);
+            } catch (Exception e) {
+                problem = e;
+            }
+            String finalFailure = failure;
+            Exception finalProblem = problem;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) loginExpired();
+                    else Ui.toast(this, BankApi.problemText(finalProblem, "The payment couldn't be retried."));
+                } else if (finalFailure != null) {
                     new AlertDialog.Builder(this)
                             .setTitle("Payment failed again")
-                            .setMessage(result.message
-                                    + "\n\nAdd money to the account (Deposit or Transfer), or Edit it to pay from another account.")
+                            .setMessage(finalFailure)
                             .setPositiveButton("OK", null)
                             .show();
+                } else {
+                    Ui.toast(this, "Paid " + Ui.money(bill.payment.getAmount()) + " to " + bill.payment.getPayee() + ".");
                 }
                 load();
             });
         });
     }
 
-    private void skip(ScheduledPayment p) {
-        executorService.execute(() -> {
-            OperationResult result = databaseManager.skipPayment(userId, p.getPaymentId());
-            runOnUiThread(() -> {
-                Ui.toast(this, result.message);
-                load();
-            });
-        });
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private long selectedAccountId() {
+        int i = spinnerFrom.getSelectedItemPosition();
+        return i >= 0 && i < accounts.size() ? accounts.get(i).getAccountId() : -1;
     }
 
-    private void cancel(ScheduledPayment p) {
-        executorService.execute(() -> {
-            OperationResult result = databaseManager.cancelPayment(userId, p.getPaymentId());
-            runOnUiThread(() -> {
-                Ui.toast(this, result.message);
-                if (editing != null && editing.getPaymentId() == p.getPaymentId()) stopEditing();
-                load();
-            });
-        });
+    private ArrayAdapter<String> adapter(String[] items) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_spinner, items);
+        adapter.setDropDownViewResource(R.layout.item_spinner);
+        return adapter;
     }
 
     private void showError(String message) {
         textError.setText(message);
         textError.setVisibility(View.VISIBLE);
+    }
+
+    private void loginExpired() {
+        Ui.toast(this, "Your login expired. Please log in again.");
+        session.logout();
+        Ui.goToLogin(this);
     }
 
     @Override

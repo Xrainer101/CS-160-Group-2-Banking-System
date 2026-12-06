@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Schedule a bill, edit a scheduled bill or transfer, and see upcoming ones -->
+<!-- Schedule a bill and see upcoming ones (PayBillsActivity). The bills are saved on the team
+     backend, so they're the same ones the website shows. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/main"
     android:layout_width="match_parent"
@@ -30,33 +31,46 @@
                 android:layout_marginTop="8dp"
                 android:text="BILL PAY" />
 
-            <!-- "Pay a bill", or "Edit payment" while editing -->
             <TextView
-                android:id="@+id/textFormTitle"
                 style="@style/SectionTitle"
                 android:text="Pay a bill"
                 android:textSize="24sp" />
 
             <TextView
-                android:id="@+id/textFormSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="Pick a date and the money is paid from your account on that day."
+                android:text="Pick a date and the money is paid from your account on that day. Your bills also show on the website."
                 android:textColor="@color/text_gray"
                 android:textSize="14sp" />
 
+            <!-- Shown while loading, or with a message if the accounts couldn't load -->
+            <TextView
+                android:id="@+id/textLoading"
+                style="@style/HintText"
+                android:layout_marginTop="16dp"
+                android:text="Loading your accounts and bills…" />
+
+            <Button
+                android:id="@+id/buttonRetry"
+                style="@style/OutlineButton"
+                android:layout_width="match_parent"
+                android:layout_marginTop="8dp"
+                android:text="Try again"
+                android:visibility="gone" />
+
             <!-- Form card -->
             <LinearLayout
+                android:id="@+id/groupForm"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
-                android:padding="22dp">
+                android:padding="22dp"
+                android:visibility="gone">
 
                 <TextView
-                    android:id="@+id/labelPayee"
                     style="@style/FieldLabel"
                     android:labelFor="@id/editPayee"
                     android:text="Pay to" />
@@ -64,10 +78,25 @@
                 <EditText
                     android:id="@+id/editPayee"
                     style="@style/FieldInput"
-                    android:hint="e.g. Internet provider"
+                    android:hint="e.g. PG&amp;E"
                     android:importantForAutofill="no"
                     android:inputType="textCapWords"
-                    android:maxLength="40" />
+                    android:maxLength="100" />
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:text="Category" />
+
+                <FrameLayout
+                    style="@style/SpinnerBox"
+                    android:layout_marginBottom="16dp">
+
+                    <Spinner
+                        android:id="@+id/spinnerCategory"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:contentDescription="Bill category" />
+                </FrameLayout>
 
                 <TextView
                     style="@style/FieldLabel"
@@ -97,10 +126,9 @@
                 </FrameLayout>
 
                 <TextView
-                    android:id="@+id/labelDate"
                     style="@style/FieldLabel"
                     android:labelFor="@id/textDate"
-                    android:text="Pay on" />
+                    android:text="Payment date" />
 
                 <!-- Tapping this opens a date picker -->
                 <TextView
@@ -111,7 +139,33 @@
                     android:gravity="center_vertical"
                     android:hint="Choose a date" />
 
-                <include layout="@layout/view_repeat_picker" />
+                <TextView
+                    style="@style/FieldLabel"
+                    android:text="How often" />
+
+                <FrameLayout
+                    style="@style/SpinnerBox"
+                    android:layout_marginBottom="16dp">
+
+                    <Spinner
+                        android:id="@+id/spinnerFrequency"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:contentDescription="How often to pay" />
+                </FrameLayout>
+
+                <TextView
+                    style="@style/FieldLabel"
+                    android:labelFor="@id/editMemo"
+                    android:text="Memo (optional)" />
+
+                <EditText
+                    android:id="@+id/editMemo"
+                    style="@style/FieldInput"
+                    android:hint="e.g. Account #1234"
+                    android:importantForAutofill="no"
+                    android:inputType="textCapSentences"
+                    android:maxLength="120" />
 
                 <TextView
                     android:id="@+id/textError"
@@ -121,28 +175,18 @@
                     android:id="@+id/buttonSchedule"
                     style="@style/PrimaryButton"
                     android:text="Schedule payment" />
-
-                <!-- Only while editing -->
-                <Button
-                    android:id="@+id/buttonCancelEdit"
-                    style="?attr/borderlessButtonStyle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Stop editing"
-                    android:textAllCaps="false"
-                    android:textColor="@color/link_blue"
-                    android:visibility="gone" />
             </LinearLayout>
 
-            <!-- Upcoming bills and scheduled transfers -->
+            <!-- Upcoming bills -->
             <LinearLayout
+                android:id="@+id/groupUpcoming"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
                 android:background="@drawable/bg_card"
                 android:orientation="vertical"
-                android:padding="20dp">
+                android:padding="20dp"
+                android:visibility="gone">
 
                 <TextView
                     style="@style/SectionLabel"
@@ -150,13 +194,13 @@
 
                 <TextView
                     style="@style/SectionTitle"
-                    android:text="Upcoming payments &amp; transfers" />
+                    android:text="Upcoming payments" />
 
                 <TextView
                     style="@style/HintText"
                     android:layout_marginTop="4dp"
                     android:layout_marginBottom="8dp"
-                    android:text="Tap one to edit, stop or cancel it. Failed ones can be tried again." />
+                    android:text="Tap one to cancel it. Failed ones can be tried again." />
 
                 <LinearLayout
                     android:id="@+id/paymentsContainer"

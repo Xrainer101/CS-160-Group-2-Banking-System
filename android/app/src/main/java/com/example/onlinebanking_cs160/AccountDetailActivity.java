@@ -18,26 +18,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import database.Account;
-import database.AccountRemovalCheck;
-import database.DatabaseManager;
-import database.OperationResult;
-import database.ScheduledPayment;
 import database.Transaction;
 
-/** Details for one account. Open with AccountDetailActivity.open(context, accountNumber). */
+/**
+ * Details for one account: balance, full account and routing numbers, and its history, loaded
+ * from the team backend (the same data as the website). Open with
+ * AccountDetailActivity.open(context, accountId), where accountId is the backend's id.
+ */
 public class AccountDetailActivity extends AppCompatActivity {
-    private static final String EXTRA_ACCOUNT_NUMBER = "account_number";
+    private static final String EXTRA_ACCOUNT_ID = "account_id";
 
-    public static void open(Context context, String accountNumber) {
+    public static void open(Context context, long accountId) {
         Intent intent = new Intent(context, AccountDetailActivity.class);
-        intent.putExtra(EXTRA_ACCOUNT_NUMBER, accountNumber);
+        intent.putExtra(EXTRA_ACCOUNT_ID, accountId);
         context.startActivity(intent);
     }
 
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
-    private DatabaseManager databaseManager;
-    private long userId;
-    private String accountNumber;
+    private SessionManager session;
+    private long accountId;
     private Account account;
     private boolean numberShown = false;
 
@@ -51,14 +50,16 @@ public class AccountDetailActivity extends AppCompatActivity {
         setContentView(R.layout.activity_account_detail);
         Ui.setUpScreen(this, "Account");
 
-        SessionManager session = new SessionManager(this);
-        accountNumber = getIntent().getStringExtra(EXTRA_ACCOUNT_NUMBER);
-        if (!session.isLoggedIn() || accountNumber == null) {
+        session = new SessionManager(this);
+        accountId = getIntent().getLongExtra(EXTRA_ACCOUNT_ID, -1);
+        if (!session.isLoggedIn() || session.getToken() == null) {
             Ui.goToLogin(this);
             return;
         }
-        userId = session.getUserId();
-        databaseManager = DatabaseManager.getInstance(this);
+        if (accountId <= 0) {
+            finish();
+            return;
+        }
 
         textAccountNumber = findViewById(R.id.textAccountNumber);
         buttonShowNumber = findViewById(R.id.buttonShowNumber);
@@ -68,11 +69,11 @@ public class AccountDetailActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.buttonDeposit).setOnClickListener(v ->
-                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, accountNumber));
+                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, accountId));
         findViewById(R.id.buttonWithdraw).setOnClickListener(v ->
-                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountNumber));
+                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountId));
         findViewById(R.id.buttonTransfer).setOnClickListener(v ->
-                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountNumber));
+                MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountId));
         findViewById(R.id.buttonCloseAccount).setOnClickListener(v -> confirmRemove());
     }
 
@@ -80,23 +81,38 @@ public class AccountDetailActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         // Reload every time, so the balance is right after coming back from a deposit etc.
-        if (databaseManager != null) load();
+        if (session != null && session.getToken() != null && accountId > 0) load();
     }
 
     private void load() {
+        String token = session.getToken();
         executorService.execute(() -> {
-            Account loaded = databaseManager.getAccount(userId, accountNumber);
-            List<Transaction> transactions = loaded == null ? null
-                    : databaseManager.getTransactionsForAccount(userId, accountNumber, 100);
+            BankApi.AccountDetail detail = null;
+            Exception problem = null;
+            try {
+                detail = BankApi.loadAccount(token, accountId);
+            } catch (Exception e) {
+                problem = e;
+            }
+            BankApi.AccountDetail loaded = detail;
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (loaded == null || loaded.isClosed()) {
-                    Ui.toast(this, "This account is no longer open.");
-                    finish();
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) {
+                        loginExpired();
+                    } else if (finalProblem instanceof ApiClient.ApiException
+                            && ((ApiClient.ApiException) finalProblem).getStatusCode() == 404) {
+                        Ui.toast(this, "This account is no longer open.");
+                        finish();
+                    } else {
+                        Ui.toast(this, BankApi.problemText(finalProblem, "This account couldn't be loaded."));
+                        if (account == null) finish();
+                    }
                     return;
                 }
-                account = loaded;
-                show(transactions);
+                account = loaded.account;
+                show(loaded.transactions);
             });
         });
     }
@@ -110,8 +126,8 @@ public class AccountDetailActivity extends AppCompatActivity {
         showAccountNumber();
 
         TextView textStatus = findViewById(R.id.textStatus);
-        if (account.isFrozen()) {
-            textStatus.setText("Frozen");
+        if (!account.isActive()) {
+            textStatus.setText(Character.toUpperCase(account.getStatus().charAt(0)) + account.getStatus().substring(1));
             textStatus.setVisibility(View.VISIBLE);
         } else {
             textStatus.setVisibility(View.GONE);
@@ -137,114 +153,110 @@ public class AccountDetailActivity extends AppCompatActivity {
     // ------------------------------------------------------------------
 
     /**
-     * Checks everything before removing the account:
-     *  1. money left           -> must be moved out first (offers Transfer / Withdraw)
-     *  2. scheduled payments   -> bills/transfers paid FROM it can move to another account or be cancelled
-     *  3. incoming transfers   -> transfers scheduled INTO it will be cancelled
-     *  4. last open account    -> warned
+     * Checks before removing the account:
+     *  1. money left -> must be moved out first (offers Transfer / Withdraw); the backend only
+     *     closes accounts at $0.00
+     *  2. bills paid from it -> they're cancelled first, so they don't fail later
      */
     private void confirmRemove() {
         if (account == null) return;
+        if (Math.round(account.getBalance() * 100) != 0) {
+            askToMoveMoney();
+            return;
+        }
+        String token = session.getToken();
         executorService.execute(() -> {
-            AccountRemovalCheck check = databaseManager.getRemovalCheck(userId, accountNumber);
+            List<BankApi.Bill> billsFromAccount = new ArrayList<>();
+            Exception problem = null;
+            try {
+                for (BankApi.Bill bill : BankApi.loadBills(token)) {
+                    if (bill.accountId == accountId && "pending".equals(bill.backendStatus)) billsFromAccount.add(bill);
+                }
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (check == null) {
-                    Ui.toast(this, "This account can't be removed.");
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) loginExpired();
+                    else Ui.toast(this, BankApi.problemText(finalProblem, "Your bills couldn't be checked."));
                     return;
                 }
-                if (check.hasMoneyLeft()) {
-                    askToMoveMoney(check);
-                } else {
-                    showRemovalSummary(check);
-                }
+                showRemovalSummary(billsFromAccount);
             });
         });
     }
 
-    private void askToMoveMoney(AccountRemovalCheck check) {
+    private void askToMoveMoney() {
         new AlertDialog.Builder(this)
                 .setTitle("Move your money first")
-                .setMessage("This account still has " + Ui.money(check.account.getBalance())
+                .setMessage("This account still has " + Ui.money(account.getBalance())
                         + ". Transfer it to another account or withdraw it, then you can remove the account.")
                 .setPositiveButton("Transfer", (d, w) ->
-                        MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountNumber))
+                        MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountId))
                 .setNeutralButton("Withdraw", (d, w) ->
-                        MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountNumber))
+                        MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountId))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void showRemovalSummary(AccountRemovalCheck check) {
-        StringBuilder message = new StringBuilder("Before removing ").append(check.account.getDisplayName())
+    private void showRemovalSummary(List<BankApi.Bill> bills) {
+        StringBuilder message = new StringBuilder("Before removing ").append(account.getDisplayName())
                 .append(", please check:\n\n✓ No money left in it ($0.00).");
-
-        if (!check.outgoing.isEmpty()) {
-            message.append("\n\n• ").append(check.outgoing.size())
-                    .append(check.outgoing.size() == 1 ? " scheduled payment comes" : " scheduled payments come")
-                    .append(" out of this account:");
-            for (ScheduledPayment p : check.outgoing) {
-                message.append("\n   – ").append(p.getTitle()).append(", ").append(Ui.money(p.getAmount()))
-                        .append(p.isRecurring() ? " (" + p.getFrequencyText().toLowerCase(java.util.Locale.US) + ")" : "")
-                        .append(p.isFailed() ? " — failed" : "");
+        if (!bills.isEmpty()) {
+            message.append("\n\n• ").append(bills.size())
+                    .append(bills.size() == 1 ? " bill is" : " bills are").append(" paid from this account:");
+            for (BankApi.Bill bill : bills) {
+                message.append("\n   – ").append(bill.payment.getPayee()).append(", ")
+                        .append(Ui.money(bill.payment.getAmount()))
+                        .append(bill.payment.isRecurring() ? " (" + bill.payment.getFrequency() + ")" : "");
             }
-        }
-        if (!check.incoming.isEmpty()) {
-            message.append("\n\n• ").append(check.incoming.size())
-                    .append(check.incoming.size() == 1 ? " scheduled transfer sends" : " scheduled transfers send")
-                    .append(" money into this account. ").append(check.incoming.size() == 1 ? "It" : "They")
-                    .append(" will be cancelled.");
-        }
-        if (check.isLastAccount()) {
-            message.append("\n\n• This is your last open account.");
+            message.append("\n").append(bills.size() == 1 ? "It" : "They").append(" will be cancelled.");
         }
         message.append("\n\nPast activity stays in your history.");
 
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("Remove " + check.account.getDisplayName() + "?")
-                .setMessage(message.toString())
-                .setNegativeButton("Keep account", null);
-
-        if (!check.outgoing.isEmpty() && !check.otherAccounts.isEmpty()) {
-            // Payments can be moved to another account instead of being lost
-            dialog.setPositiveButton("Move payments & remove", (d, w) -> pickAccountForPayments(check));
-            dialog.setNeutralButton("Cancel payments & remove", (d, w) -> remove(null));
-        } else if (!check.outgoing.isEmpty()) {
-            dialog.setPositiveButton("Cancel payments & remove", (d, w) -> remove(null));
-        } else {
-            dialog.setPositiveButton("Remove account", (d, w) -> remove(null));
-        }
-        dialog.show();
-    }
-
-    private void pickAccountForPayments(AccountRemovalCheck check) {
-        List<String> labels = new ArrayList<>();
-        for (Account a : check.otherAccounts) labels.add(Ui.accountLabel(a));
         new AlertDialog.Builder(this)
-                .setTitle("Move scheduled payments to…")
-                .setItems(labels.toArray(new String[0]), (d, which) ->
-                        remove(check.otherAccounts.get(which).getAccountNumber()))
-                .setNegativeButton("Back", null)
+                .setTitle("Remove " + account.getDisplayName() + "?")
+                .setMessage(message.toString())
+                .setNegativeButton("Keep account", null)
+                .setPositiveButton(bills.isEmpty() ? "Remove account" : "Cancel bills & remove", (d, w) -> remove(bills))
                 .show();
     }
 
-    private void remove(String movePaymentsTo) {
+    private void remove(List<BankApi.Bill> billsToCancel) {
+        String token = session.getToken();
         executorService.execute(() -> {
-            OperationResult result = databaseManager.closeAccount(userId, accountNumber, movePaymentsTo);
+            Exception problem = null;
+            try {
+                for (BankApi.Bill bill : billsToCancel) BankApi.cancelBill(token, bill.id);
+                BankApi.closeAccount(token, accountId);
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (result.success) {
-                    Ui.toast(this, result.message);
+                if (finalProblem == null) {
+                    Ui.toast(this, account.getDisplayName() + " was removed.");
                     finish();
+                } else if (BankApi.isLoginExpired(finalProblem)) {
+                    loginExpired();
                 } else {
                     new AlertDialog.Builder(this)
                             .setTitle("Account not removed")
-                            .setMessage(result.message)
+                            .setMessage(BankApi.problemText(finalProblem, "The account couldn't be removed."))
                             .setPositiveButton("OK", null)
                             .show();
                 }
             });
         });
+    }
+
+    private void loginExpired() {
+        Ui.toast(this, "Your login expired. Please log in again.");
+        session.logout();
+        Ui.goToLogin(this);
     }
 
     @Override

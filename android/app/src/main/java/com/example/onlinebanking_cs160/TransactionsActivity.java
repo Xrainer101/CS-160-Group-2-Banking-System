@@ -22,10 +22,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import database.Account;
-import database.DatabaseManager;
 import database.Transaction;
 
-/** Full transaction history with search, money in/out filter and account filter. */
+/**
+ * Full transaction history with search, money in/out filter and account filter. The history comes
+ * from the team backend (BankApi), so it matches the website.
+ */
 public class TransactionsActivity extends AppCompatActivity {
     private static final int MAX_TRANSACTIONS = 500;
     private static final int TYPE_ALL = 0, TYPE_IN = 1, TYPE_OUT = 2;
@@ -51,8 +53,7 @@ public class TransactionsActivity extends AppCompatActivity {
             Ui.goToLogin(this);
             return;
         }
-        long userId = session.getUserId();
-        DatabaseManager databaseManager = DatabaseManager.getInstance(this);
+        String token = session.getToken();
 
         editSearch = findViewById(R.id.editSearch);
         spinnerType = findViewById(R.id.spinnerType);
@@ -73,13 +74,33 @@ public class TransactionsActivity extends AppCompatActivity {
         spinnerType.setOnItemSelectedListener(refilter);
         spinnerAccount.setOnItemSelectedListener(refilter);
 
+        // The same history the website shows, from the team backend
         executorService.execute(() -> {
-            List<Transaction> loaded = databaseManager.getTransactionsForUser(userId, MAX_TRANSACTIONS);
-            List<Account> loadedAccounts = databaseManager.getAccountsForUser(userId);
+            BankApi.Overview overview = null;
+            Exception problem = null;
+            try {
+                overview = BankApi.loadOverview(token);
+            } catch (Exception e) {
+                problem = e;
+            }
+            BankApi.Overview loaded = overview;
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                allTransactions = loaded;
-                accounts = loadedAccounts;
+                if (finalProblem != null) {
+                    if (BankApi.isLoginExpired(finalProblem)) {
+                        Ui.toast(this, "Your login expired. Please log in again.");
+                        session.logout();
+                        Ui.goToLogin(this);
+                    } else {
+                        TextView empty = findViewById(R.id.textEmpty);
+                        empty.setText(BankApi.problemText(finalProblem, "Your activity couldn't be loaded."));
+                        empty.setVisibility(View.VISIBLE);
+                    }
+                    return;
+                }
+                allTransactions = loaded.transactions.subList(0, Math.min(MAX_TRANSACTIONS, loaded.transactions.size()));
+                accounts = loaded.accounts;
 
                 List<String> accountLabels = new ArrayList<>();
                 accountLabels.add("All accounts");
@@ -102,8 +123,8 @@ public class TransactionsActivity extends AppCompatActivity {
         String search = editSearch.getText().toString().trim().toLowerCase(Locale.US);
         int type = spinnerType.getSelectedItemPosition();
         int accountIndex = spinnerAccount.getSelectedItemPosition(); // 0 = all accounts
-        String accountNumber = accountIndex > 0 && accountIndex - 1 < accounts.size()
-                ? accounts.get(accountIndex - 1).getAccountNumber() : null;
+        long accountId = accountIndex > 0 && accountIndex - 1 < accounts.size()
+                ? accounts.get(accountIndex - 1).getAccountId() : -1;
 
         container.removeAllViews();
         LayoutInflater inflater = LayoutInflater.from(this);
@@ -111,7 +132,7 @@ public class TransactionsActivity extends AppCompatActivity {
         for (Transaction t : allTransactions) {
             if (type == TYPE_IN && !t.isMoneyIn()) continue;
             if (type == TYPE_OUT && t.isMoneyIn()) continue;
-            if (accountNumber != null && !accountNumber.equals(t.getAccountNumber())) continue;
+            if (accountId > 0 && accountId != t.getAccountId()) continue;
             if (!search.isEmpty()) {
                 String haystack = (t.getDescription() + " " + t.getCategory() + " "
                         + t.getAccountDisplayName()).toLowerCase(Locale.US);
