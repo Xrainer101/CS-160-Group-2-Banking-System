@@ -77,6 +77,17 @@ class ProfileAvailabilityRequest(BaseModel):
 class DeletedUsernameRequest(BaseModel):
     username: str = Field(min_length=1, max_length=30)
 
+class ProfileNameUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not re.fullmatch(r"[^\W\d_]+(?:[ '-][^\W\d_]+)+", normalized, re.UNICODE):
+            raise ValueError("Enter a valid first and last name without numbers")
+        return normalized
+
 # Database functions
 def get_database():
     database = sqlite3.connect(DATABASE_PATH)
@@ -179,12 +190,11 @@ def get_auth0_userinfo(token: str):
             detail=f"Unable to retrieve Auth0 user profile: {e}"
         )
 
-# Delete Auth0 user account
-def delete_auth0_user(auth0_sub: str) -> None:
+def get_auth0_management_token() -> str:
     if not AUTH0_MANAGEMENT_CLIENT_ID or not AUTH0_MANAGEMENT_CLIENT_SECRET:
         raise HTTPException(
             status_code=500,
-            detail="Auth0 account deletion is not configured on the backend",
+            detail="Auth0 Management API is not configured on the backend",
         )
 
     token_request = Request(
@@ -200,10 +210,38 @@ def delete_auth0_user(auth0_sub: str) -> None:
     )
     try:
         with urlopen(token_request, timeout=10) as response:
-            management_token = json.loads(response.read().decode("utf-8"))["access_token"]
+            return json.loads(response.read().decode("utf-8"))["access_token"]
     except Exception as exc:
         logger.exception("Unable to obtain Auth0 Management API token")
-        raise HTTPException(status_code=502, detail="Unable to contact Auth0 for account deletion") from exc
+        raise HTTPException(status_code=502, detail="Unable to contact Auth0") from exc
+
+# Update the Auth0 profile name from the settings page.
+def update_auth0_profile_name(auth0_sub: str, display_name: str) -> None:
+    update_request = Request(
+        f"https://{AUTH0_DOMAIN}/api/v2/users/{quote(auth0_sub, safe='')}",
+        data=json.dumps({
+            "name": display_name,
+            "user_metadata": {"full_name": display_name},
+        }).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {get_auth0_management_token()}",
+            "Content-Type": "application/json",
+        },
+        method="PATCH",
+    )
+    try:
+        with urlopen(update_request, timeout=10):
+            return
+    except HTTPError as exc:
+        logger.exception("Auth0 rejected profile name update for user %s", auth0_sub)
+        raise HTTPException(status_code=502, detail="Auth0 rejected the profile name update") from exc
+    except Exception as exc:
+        logger.exception("Unable to update Auth0 profile name for user %s", auth0_sub)
+        raise HTTPException(status_code=502, detail="Unable to contact Auth0 for the profile update") from exc
+
+# Delete Auth0 user account
+def delete_auth0_user(auth0_sub: str) -> None:
+    management_token = get_auth0_management_token()
 
     delete_request = Request(
         f"https://{AUTH0_DOMAIN}/api/v2/users/{quote(auth0_sub, safe='')}",
@@ -321,7 +359,7 @@ def link_auth0_user(token_data):
     metadata = token_data.get("user_metadata") or {}
     auth0_full_name = str(token_data.get("full_name") or metadata.get("full_name") or "").strip()
     banking_name = f"{banking_user.getFirstName()} {banking_user.getLastName()}".strip()
-    display_name = auth0_full_name or banking_name
+    display_name = banking_name or auth0_full_name
 
     return {
         "user_id": int(banking_user.getUserId()),
@@ -643,6 +681,30 @@ def delete_own_profile(user=Depends(get_current_user)):
     if auth0_sub:
         delete_auth0_user(str(auth0_sub))
     return {"status": "deleted", "message": "Customer account deleted successfully"}
+
+@app.patch("/api/auth/profile/name")
+def update_own_profile_name(request: ProfileNameUpdateRequest, user=Depends(get_current_user)):
+    user_id = int(user["banking_user"]["user_id"])
+    first_name, last_name = request.name.split(" ", 1)
+    user_dao = jpype.JClass("database.UserDAO")
+    auth0_sub = user_dao.getAuth0SubByUserId(user_id)
+    if not auth0_sub:
+        raise HTTPException(status_code=500, detail="Auth0 identity is not linked to this profile")
+
+    update_auth0_profile_name(str(auth0_sub), request.name)
+    updated_user = user_dao.updateProfileName(user_id, first_name, last_name)
+    if updated_user is None:
+        raise HTTPException(status_code=500, detail="Unable to save the profile name")
+
+    full_name = f"{updated_user.getFirstName()} {updated_user.getLastName()}".strip()
+    return {
+        "auth0_user_id": str(auth0_sub),
+        "user_id": int(updated_user.getUserId()),
+        "name": full_name,
+        "full_name": full_name,
+        "email": str(updated_user.getEmail()),
+        "username": str(updated_user.getUsername()),
+    }
 
 # Basic test endpoint
 @app.get("/api/data")
