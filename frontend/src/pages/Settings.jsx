@@ -1,12 +1,16 @@
-import { useState } from 'react';
-import { deleteOwnProfile } from '../api/bankingApi';
+import { useEffect, useState } from 'react';
+import { deleteOwnProfile, updateProfileName } from '../api/bankingApi';
 
-export default function Settings({ user, notify, signOut }) {
+export default function Settings({ user, notify, signOut, bankingLoading, onUserUpdated }) {
   const [name, setName] = useState(user.name),
-    [email, setEmail] = useState(user.email),
     [alerts, setAlerts] = useState(true),
     [updates, setUpdates] = useState(false),
-    [deleting, setDeleting] = useState(false);
+    [deleting, setDeleting] = useState(false),
+    [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setName(user.name);
+  }, [user.name]);
 
   async function handleDeleteProfile() {
     const confirmed = window.confirm(
@@ -26,12 +30,41 @@ export default function Settings({ user, notify, signOut }) {
     }
   }
 
+  async function handleSaveProfile() {
+    setSaving(true);
+    try {
+      const updatedProfile = await updateProfileName(name);
+      onUserUpdated(updatedProfile);
+      notify('Display name saved successfully.');
+    } catch (error) {
+      notify(error.message || 'Unable to save display name.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (bankingLoading) {
+    return (
+      <>
+        <div className="page-heading">
+          <span className="eyebrow">PREFERENCES</span>
+          <h1>Settings</h1>
+        </div>
+        <div className="two-column">
+          <section className="panel">
+            <h2>Profile</h2>
+            <p className="panel-subtitle">Loading your profile...</p>
+          </section>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <div className="page-heading">
         <span className="eyebrow">PREFERENCES</span>
         <h1>Settings</h1>
-        <p>Customize your demonstration banking experience.</p>
       </div>
       <div className="two-column">
         <section className="panel">
@@ -40,22 +73,16 @@ export default function Settings({ user, notify, signOut }) {
             className="stacked-form"
             onSubmit={(e) => {
               e.preventDefault();
-              notify('Demo profile preferences saved for this session.');
+              handleSaveProfile();
             }}
           >
             <label>
               Display name
               <input value={name} onChange={(e) => setName(e.target.value)} />
             </label>
-            <label>
-              Email address
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <button className="button button-primary">Save preferences</button>
+            <button className="button button-primary" disabled={saving}>
+              {saving ? 'Saving preferences...' : 'Save preferences'}
+            </button>
           </form>
         </section>
         <section className="panel">
