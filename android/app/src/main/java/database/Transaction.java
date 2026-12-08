@@ -19,6 +19,7 @@ public class Transaction {
     @Nullable private final String relatedAccount;
     private final String description;
     private final long timestamp;         // millis since 1970
+    private long accountId = -1;          // backend account id, when loaded from the backend
 
     public Transaction(long transactionId, String accountNumber, String accountType, String type,
                        double amount, @Nullable String relatedAccount, String description, long timestamp) {
@@ -39,6 +40,10 @@ public class Transaction {
     public double getAmount() { return amount; }
     @Nullable public String getRelatedAccount() { return relatedAccount; }
     public long getTimestamp() { return timestamp; }
+
+    /** The backend account id (set by BankApi); -1 for transactions from the phone's database. */
+    public long getAccountId() { return accountId; }
+    public Transaction withAccountId(long accountId) { this.accountId = accountId; return this; }
 
     public String getDescription() {
         return description == null || description.isEmpty() ? getCategory() : description;

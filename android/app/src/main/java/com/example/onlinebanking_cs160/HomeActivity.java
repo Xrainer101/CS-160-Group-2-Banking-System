@@ -19,6 +19,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
@@ -32,7 +33,9 @@ import database.ScheduledPayment;
 import database.Transaction;
 import database.User;
 
-// Home screen shown after a successful login (based on the team's homepage design)
+// Home screen shown after a successful login (based on the team's homepage design).
+// Accounts, recent activity and upcoming bills come from the team backend (BankApi), so they
+// match the website. The name on top comes from the profile saved on the phone at login.
 public class HomeActivity extends AppCompatActivity {
     private static final int MENU_SETTINGS = 2;
     private static final int MENU_LOG_OUT = 3;
@@ -59,7 +62,7 @@ public class HomeActivity extends AppCompatActivity {
         List<Account> accounts;
         List<Transaction> transactions;
         List<ScheduledPayment> payments;
-        DatabaseManager.PaymentRunResult billRun;
+        Exception problem; // set if the backend couldn't be reached or the login expired
     }
 
     @Override
@@ -123,21 +126,34 @@ public class HomeActivity extends AppCompatActivity {
 
     private void loadHome() {
         long userId = session.getUserId();
+        String token = session.getToken();
         executorService.execute(() -> {
             HomeData data = new HomeData();
             data.user = databaseManager.getUserById(userId);
             if (data.user != null) {
-                // Pay any scheduled bills whose date has arrived, before showing balances
-                data.billRun = databaseManager.processDuePayments(userId);
-                data.accounts = databaseManager.getAccountsForUser(userId);
-                data.transactions = databaseManager.getTransactionsForUser(userId, RECENT_TRANSACTIONS);
-                data.payments = databaseManager.getUpcomingPayments(userId);
+                try {
+                    // Pay bills and send scheduled transfers that are due, then load the same
+                    // accounts, history and bills the website shows
+                    BankApi.processDue(token);
+                    BankApi.Overview overview = BankApi.loadOverview(token);
+                    data.accounts = overview.accounts;
+                    data.transactions = overview.transactions.subList(0,
+                            Math.min(RECENT_TRANSACTIONS, overview.transactions.size()));
+                    data.payments = new ArrayList<>();
+                    for (BankApi.Bill bill : BankApi.loadBills(token)) {
+                        if (bill.isUpcoming()) data.payments.add(bill.payment);
+                    }
+                    data.payments.sort((a, b) -> a.getDueDate().compareTo(b.getDueDate()));
+                } catch (Exception e) {
+                    data.problem = e;
+                }
             }
 
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (data.user == null) {
-                    // The saved session points to a user that no longer exists (e.g. the database was reset)
+                if (data.user == null || BankApi.isLoginExpired(data.problem)) {
+                    // The login expired, or the saved session points to a user that no longer exists
+                    if (data.user != null) Ui.toast(this, "Your login expired. Please log in again.");
                     session.logout();
                     Ui.goToLogin(this);
                     return;
@@ -145,16 +161,31 @@ public class HomeActivity extends AppCompatActivity {
                 currentUser = data.user;
                 textWelcome.setText("Welcome back, " + data.user.getFirstName() + ".");
                 textAvatar.setText(initials(data.user));
+                if (data.problem != null) {
+                    showLoadProblem(data.problem);
+                    return;
+                }
                 showAccounts(data.accounts);
                 showTransactions(data.transactions);
                 showPayments(data.payments);
-                announceBillRun(data.billRun);
             });
         });
     }
 
+    /** The backend couldn't be reached: say so where the accounts go, with a way to retry. */
+    private void showLoadProblem(Exception problem) {
+        accountsContainer.removeAllViews();
+        textTotalBalance.setVisibility(View.GONE);
+        textNoAccounts.setText(BankApi.problemText(problem, "Your accounts couldn't be loaded.")
+                + " Tap here to try again.");
+        textNoAccounts.setVisibility(View.VISIBLE);
+        textNoAccounts.setOnClickListener(v -> loadHome());
+    }
+
     private void showAccounts(List<Account> accounts) {
         accountsContainer.removeAllViews();
+        textNoAccounts.setText("You don't have any open accounts yet.\nTap Open New Account to get started.");
+        textNoAccounts.setOnClickListener(null);
         textNoAccounts.setVisibility(accounts.isEmpty() ? View.VISIBLE : View.GONE);
 
         double total = 0;
@@ -172,10 +203,10 @@ public class HomeActivity extends AppCompatActivity {
             // No pending holds, so the available balance equals the current balance
             ((TextView) card.findViewById(R.id.textAvailable)).setText(balance);
 
-            String number = account.getAccountNumber();
-            card.findViewById(R.id.buttonViewAccount).setOnClickListener(v -> AccountDetailActivity.open(this, number));
-            card.findViewById(R.id.buttonAccountMenu).setOnClickListener(v -> showAccountCardMenu(v, number));
-            card.setOnClickListener(v -> AccountDetailActivity.open(this, number));
+            long accountId = account.getAccountId(); // the backend's id for this account
+            card.findViewById(R.id.buttonViewAccount).setOnClickListener(v -> AccountDetailActivity.open(this, accountId));
+            card.findViewById(R.id.buttonAccountMenu).setOnClickListener(v -> showAccountCardMenu(v, accountId));
+            card.setOnClickListener(v -> AccountDetailActivity.open(this, accountId));
 
             accountsContainer.addView(card);
         }
@@ -209,27 +240,11 @@ public class HomeActivity extends AppCompatActivity {
         findViewById(R.id.textNoPayments).setVisibility(payments.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    /** If any bills were paid (or failed) just now, say so, if the user wants transaction alerts. */
-    private void announceBillRun(DatabaseManager.PaymentRunResult run) {
-        if (run == null || !Ui.transactionAlertsOn(this)) return;
-        if (run.failed > 0) {
-            new AlertDialog.Builder(this)
-                    .setTitle("A bill payment failed")
-                    .setMessage(run.failed + (run.failed == 1 ? " scheduled payment" : " scheduled payments")
-                            + " couldn't be made. Open Pay Bills to see why and try again.")
-                    .setPositiveButton("Pay Bills", (d, w) -> startActivity(new Intent(this, PayBillsActivity.class)))
-                    .setNegativeButton("Later", null)
-                    .show();
-        } else if (run.paid > 0) {
-            Ui.toast(this, run.paid + (run.paid == 1 ? " scheduled bill was paid." : " scheduled bills were paid."));
-        }
-    }
-
     // ------------------------------------------------------------------
     // Account cards
     // ------------------------------------------------------------------
 
-    private void showAccountCardMenu(View anchor, String accountNumber) {
+    private void showAccountCardMenu(View anchor, long accountId) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0, 1, 0, "Deposit");
         menu.getMenu().add(0, 2, 1, "Withdraw");
@@ -237,10 +252,10 @@ public class HomeActivity extends AppCompatActivity {
         menu.getMenu().add(0, 4, 3, "Account details");
         menu.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
-                case 1: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, accountNumber); return true;
-                case 2: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountNumber); return true;
-                case 3: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountNumber); return true;
-                case 4: AccountDetailActivity.open(this, accountNumber); return true;
+                case 1: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, accountId); return true;
+                case 2: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, accountId); return true;
+                case 3: MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, accountId); return true;
+                case 4: AccountDetailActivity.open(this, accountId); return true;
                 default: return false;
             }
         });
@@ -259,15 +274,22 @@ public class HomeActivity extends AppCompatActivity {
     }
 
     private void openAccount(String type, String label) {
-        long userId = session.getUserId();
+        String token = session.getToken();
         executorService.execute(() -> {
-            Account account = databaseManager.openAccount(userId, type);
+            Exception problem = null;
+            try {
+                BankApi.openAccount(token, type);
+            } catch (Exception e) {
+                problem = e;
+            }
+            Exception finalProblem = problem;
             runOnUiThread(() -> {
-                if (account == null) {
-                    Ui.toast(this, "Couldn't open the account. Please try again.");
+                if (isFinishing() || isDestroyed()) return;
+                if (finalProblem != null) {
+                    Ui.toast(this, BankApi.problemText(finalProblem, "Couldn't open the account."));
                     return;
                 }
-                Ui.toast(this, label + " account " + account.getMaskedNumber() + " opened");
+                Ui.toast(this, label + " account opened");
                 loadHome();
             });
         });
@@ -281,12 +303,12 @@ public class HomeActivity extends AppCompatActivity {
         // icon, title, description, what happens on tap
         Object[][] actions = {
                 {R.drawable.ic_arrow_down, "Deposit", "Add money to an account",
-                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, null)},
+                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_DEPOSIT, -1)},
                 {R.drawable.ic_arrow_up, "Withdraw", "Take money out",
-                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, null)},
-                {R.drawable.ic_transfer, "Transfer", "Now, later or on repeat",
-                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, null)},
-                {R.drawable.ic_pay_bills, "Pay Bills", "Schedule or edit payments",
+                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_WITHDRAW, -1)},
+                {R.drawable.ic_transfer, "Transfer", "Now or on a date",
+                        (Runnable) () -> MoveMoneyActivity.open(this, MoveMoneyActivity.MODE_TRANSFER, -1)},
+                {R.drawable.ic_pay_bills, "Pay Bills", "Schedule or cancel payments",
                         (Runnable) () -> startActivity(new Intent(this, PayBillsActivity.class))},
                 {R.drawable.ic_camera, "Deposit Check", "Snap a photo of a check",
                         (Runnable) () -> startActivity(new Intent(this, CheckDepositActivity.class))},

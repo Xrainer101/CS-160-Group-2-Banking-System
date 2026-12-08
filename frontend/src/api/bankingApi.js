@@ -38,6 +38,13 @@ export function deleteOwnProfile() {
     return request('/api/auth/profile', { method: 'DELETE' });
 }
 
+export function updateProfileName(name) {
+    return request('/api/auth/profile/name', {
+        method: 'PATCH',
+        body: JSON.stringify({ name }),
+    });
+}
+
 export function createAccount(accountType) {
     return request('/api/accounts', {
         method: 'POST',

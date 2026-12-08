@@ -15,7 +15,7 @@ import java.util.List;
 
 public final class ApiClient {
     private static final String BASE_URL = "http://10.0.2.2:8000";
-    private static final String AUTH0_DOMAIN = "dev-fg7mzenn1walaym8.us.auth0.com"; 
+    private static final String AUTH0_DOMAIN = "dev-fg7mzenn1walaym8.us.auth0.com";
     private static final String AUTH0_CLIENT_ID = "6Re8Wve0eqBGvcsu4zdXU2IBKkIEelvv";
     private static final String AUTH0_CONNECTION = "Username-Password-Authentication";
     private static final String AUTH0_AUDIENCE = "https://team2bank-api";
@@ -34,12 +34,12 @@ public final class ApiClient {
         connection.setDoOutput(true);
 
         String requestBody = "grant_type=" + encode("http://auth0.com/oauth/grant-type/password-realm")
-            + "&client_id=" + encode(AUTH0_CLIENT_ID)
-            + "&username=" + encode(username)
-            + "&password=" + encode(password)
-            + "&realm=" + encode(AUTH0_CONNECTION)
-            + "&audience=" + encode(AUTH0_AUDIENCE)
-            + "&scope=" + encode("openid profile email");
+                + "&client_id=" + encode(AUTH0_CLIENT_ID)
+                + "&username=" + encode(username)
+                + "&password=" + encode(password)
+                + "&realm=" + encode(AUTH0_CONNECTION)
+                + "&audience=" + encode(AUTH0_AUDIENCE)
+                + "&scope=" + encode("openid profile email");
 
         try (OutputStream outputStream = connection.getOutputStream()) {
             outputStream.write(requestBody.getBytes(StandardCharsets.UTF_8));
@@ -47,8 +47,8 @@ public final class ApiClient {
 
         int statusCode = connection.getResponseCode();
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream()
-            : connection.getErrorStream();
+                ? connection.getInputStream()
+                : connection.getErrorStream();
 
         String responseText = readResponse(responseStream);
         JSONObject responseJson = new JSONObject(responseText);
@@ -79,11 +79,11 @@ public final class ApiClient {
         connection.setDoOutput(true);
 
         String requestBody = "grant_type=" + encode("http://auth0.com/oauth/grant-type/mfa-otp")
-        + "&client_id=" + encode(AUTH0_CLIENT_ID)
-        + "&mfa_token=" + encode(mfaToken)
-        + "&otp=" + encode(otp)
-        + "&audience=" + encode(AUTH0_AUDIENCE)
-        + "&scope=" + encode("openid profile email");
+                + "&client_id=" + encode(AUTH0_CLIENT_ID)
+                + "&mfa_token=" + encode(mfaToken)
+                + "&otp=" + encode(otp)
+                + "&audience=" + encode(AUTH0_AUDIENCE)
+                + "&scope=" + encode("openid profile email");
 
         try (OutputStream outputStream = connection.getOutputStream()) {
             outputStream.write(requestBody.getBytes(StandardCharsets.UTF_8));
@@ -91,7 +91,7 @@ public final class ApiClient {
 
         int statusCode = connection.getResponseCode();
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream() : connection.getErrorStream();
+                ? connection.getInputStream() : connection.getErrorStream();
         JSONObject responseJson = new JSONObject(readResponse(responseStream));
 
         if (statusCode >= 200 && statusCode < 300) {
@@ -137,29 +137,29 @@ public final class ApiClient {
         connection.setRequestProperty("Authorization", "Bearer " + token);
         int statusCode = connection.getResponseCode();
 
-        InputStream responseStream = statusCode >= 200 && statusCode < 300 
-            ? connection.getInputStream() : connection.getErrorStream();
+        InputStream responseStream = statusCode >= 200 && statusCode < 300
+                ? connection.getInputStream() : connection.getErrorStream();
 
         String responseText = readResponse(responseStream);
         JSONObject responseJson = new JSONObject(responseText);
 
-    if (statusCode >= 200 && statusCode < 300) {
-        // The backend returns the local banking profile inside banking_user
-        // Keep the top-level fallback for older backend responses
-        JSONObject bankingUser = responseJson.optJSONObject("banking_user");
-        JSONObject profileJson = bankingUser != null ? bankingUser : responseJson;
+        if (statusCode >= 200 && statusCode < 300) {
+            // The backend returns the local banking profile inside banking_user
+            // Keep the top-level fallback for older backend responses
+            JSONObject bankingUser = responseJson.optJSONObject("banking_user");
+            JSONObject profileJson = bankingUser != null ? bankingUser : responseJson;
 
-        long userId = profileJson.optLong("user_id", responseJson.optLong("user_id", 0));
-        String fullName = profileJson.optString("full_name", "");
-        if (fullName.trim().isEmpty()) {
-            fullName = profileJson.optString("name", responseJson.optString("name", ""));
+            long userId = profileJson.optLong("user_id", responseJson.optLong("user_id", 0));
+            String fullName = profileJson.optString("full_name", "");
+            if (fullName.trim().isEmpty()) {
+                fullName = profileJson.optString("name", responseJson.optString("name", ""));
+            }
+            String email = profileJson.optString("email", responseJson.optString("email", ""));
+            String username = profileJson.optString("username", responseJson.optString("username", ""));
+
+            return new UserProfile(userId, fullName, email, username,
+                    responseJson.getString("auth0_user_id"));
         }
-        String email = profileJson.optString("email", responseJson.optString("email", ""));
-        String username = profileJson.optString("username", responseJson.optString("username", ""));
-
-        return new UserProfile(userId, fullName, email, username,
-                responseJson.getString("auth0_user_id"));
-    }
         String message = responseJson.optString("detail","Could not get user profile");
         throw new ApiException(statusCode,message);
     }
@@ -174,7 +174,7 @@ public final class ApiClient {
         int statusCode = connection.getResponseCode();
 
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream() : connection.getErrorStream();
+                ? connection.getInputStream() : connection.getErrorStream();
         JSONObject responseJson = new JSONObject(readResponse(responseStream));
 
         if (statusCode < 200 || statusCode >= 300) {
@@ -187,11 +187,11 @@ public final class ApiClient {
             for (int i = 0; i < accountArray.length(); i++) {
                 JSONObject account = accountArray.getJSONObject(i);
                 accounts.add(new BankAccount(
-                    account.getString("type"),
-                    account.getString("number"),
-                    account.getDouble("balance"),
-                    account.getDouble("available"),
-                    account.getString("status")
+                        account.getString("type"),
+                        account.getString("number"),
+                        account.getDouble("balance"),
+                        account.getDouble("available"),
+                        account.getString("status")
                 ));
             }
         }
@@ -218,8 +218,8 @@ public final class ApiClient {
 
         int statusCode = connection.getResponseCode();
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream()
-            : connection.getErrorStream();
+                ? connection.getInputStream()
+                : connection.getErrorStream();
         String response = readResponse(responseStream);
 
         if (statusCode < 200 || statusCode >= 300) {
@@ -246,7 +246,7 @@ public final class ApiClient {
 
         int statusCode = connection.getResponseCode();
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream() : connection.getErrorStream();
+                ? connection.getInputStream() : connection.getErrorStream();
         JSONObject responseJson = new JSONObject(readResponse(responseStream));
         connection.disconnect();
         return statusCode >= 200 && statusCode < 300 && responseJson.optBoolean("deleted", false);
@@ -261,7 +261,7 @@ public final class ApiClient {
 
         int statusCode = connection.getResponseCode();
         InputStream responseStream = statusCode >= 200 && statusCode < 300
-            ? connection.getInputStream() : connection.getErrorStream();
+                ? connection.getInputStream() : connection.getErrorStream();
         JSONObject responseJson = new JSONObject(readResponse(responseStream));
         connection.disconnect();
 
@@ -271,10 +271,10 @@ public final class ApiClient {
     }
 
     public static void register(
-        String email,
-        String username,
-        String password,
-        String phoneNumber
+            String email,
+            String username,
+            String password,
+            String phoneNumber
     ) throws Exception {
         URL url = new URL("https://" + AUTH0_DOMAIN + "/dbconnections/signup");
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
@@ -336,6 +336,227 @@ public final class ApiClient {
             throw new ApiException(statusCode, message);
         }
         connection.disconnect();
+    }
+
+    // ------------------------------------------------------------------
+    // Transfers: the same backend accounts the website uses, so a transfer made in the app shows
+    // up on the website (and the other way around). Used by TransferActivity.
+    // ------------------------------------------------------------------
+
+    // The user's backend accounts, for the From / To lists on the Transfer screen
+    public static List<TransferAccount> getTransferAccounts(String token) throws Exception {
+        JSONObject responseJson = sendJson("GET", "/api/accounts", token, null, "Could not load your accounts");
+        List<TransferAccount> accounts = new java.util.ArrayList<>();
+        JSONArray accountArray = responseJson.optJSONArray("accounts");
+        if (accountArray != null) {
+            for (int i = 0; i < accountArray.length(); i++) {
+                JSONObject account = accountArray.getJSONObject(i);
+                accounts.add(new TransferAccount(
+                        account.getInt("id"),
+                        account.optString("type", "Account"),
+                        account.optString("number", ""),
+                        account.getDouble("balance"),
+                        account.optString("account_type", ""),
+                        account.optString("status", "active")
+                ));
+            }
+        }
+        return accounts;
+    }
+
+    // The other-bank accounts saved for this user on the backend ("Another bank" on the Transfer screen)
+    public static List<ExternalAccount> getExternalAccounts(String token) throws Exception {
+        JSONArray array = sendJsonArray("/api/external-accounts", token, "Could not load your other bank accounts");
+        List<ExternalAccount> accounts = new java.util.ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject account = array.getJSONObject(i);
+            accounts.add(new ExternalAccount(account.getInt("id"), account.optString("name", "Other bank"),
+                    account.optString("number", "")));
+        }
+        return accounts;
+    }
+
+    // Saves an account at another bank for this user (POST /api/external-accounts), so it can be
+    // chosen under "My account at another bank". Returns the saved account.
+    public static ExternalAccount addExternalAccount(String token, String bankName, String holderName,
+                                                     String routingNumber, String accountNumber,
+                                                     String confirmAccountNumber, String accountType,
+                                                     String nickname) throws Exception {
+        JSONObject requestBody = new JSONObject();
+        requestBody.put("bank_name", bankName);
+        requestBody.put("account_holder_name", holderName);
+        requestBody.put("routing_number", routingNumber);
+        requestBody.put("account_number", accountNumber);
+        requestBody.put("confirm_account_number", confirmAccountNumber);
+        requestBody.put("account_type", accountType);
+        requestBody.put("nickname", nickname == null ? "" : nickname);
+        JSONObject account = sendJson("POST", "/api/external-accounts", token, requestBody,
+                "The bank account could not be saved");
+        return new ExternalAccount(account.getInt("id"), account.optString("name", bankName),
+                account.optString("number", ""));
+    }
+
+    // Runs this user's scheduled transfers that are now due (the website does this too), so the
+    // balances the app shows next are up to date
+    public static void processDueTransfers(String token) throws Exception {
+        sendJson("POST", "/api/transfers/process-due", token, null, "Scheduled transfers could not be processed");
+    }
+
+    // Destinations for transfer(...), matching the backend's TransferRequest
+    public static JSONObject toOwnAccount(int accountId) throws Exception {
+        return new JSONObject().put("kind", "own_account").put("account_id", accountId);
+    }
+
+    public static JSONObject toBankCustomer(String accountNumber) throws Exception {
+        return new JSONObject().put("kind", "bank_customer").put("account_number", accountNumber);
+    }
+
+    public static JSONObject toExternalAccount(int externalAccountId) throws Exception {
+        return new JSONObject().put("kind", "external_account").put("external_account_id", externalAccountId);
+    }
+
+    /**
+     * Sends money with POST /api/transfers. amount is text like "25.50". scheduledFor is null to
+     * send now, or a future date like "2026-12-24". Returns "completed" or "pending" (scheduled).
+     * Throws ApiException with the backend's message (for example not enough money); status 401
+     * means the login expired.
+     */
+    public static String transfer(String token, int sourceAccountId, JSONObject destination,
+                                  String amount, String scheduledFor) throws Exception {
+        JSONObject requestBody = new JSONObject();
+        requestBody.put("source_account_id", sourceAccountId);
+        requestBody.put("destination", destination);
+        requestBody.put("amount", amount);
+        if (scheduledFor != null) requestBody.put("scheduled_for", scheduledFor);
+        JSONObject responseJson = sendJson("POST", "/api/transfers", token, requestBody, "The transfer could not be sent");
+        return responseJson.optString("status", "completed");
+    }
+
+    // Sends a request to the backend with the login token; returns the JSON object it sends back.
+    // Package-private so BankApi (the rest of the backend calls) can use it too.
+    static JSONObject sendJson(String method, String path, String token, JSONObject body,
+                               String fallbackMessage) throws Exception {
+        String text = send(method, path, token, body, fallbackMessage);
+        return text.trim().isEmpty() ? new JSONObject() : new JSONObject(text);
+    }
+
+    static JSONArray sendJsonArray(String path, String token, String fallbackMessage) throws Exception {
+        return new JSONArray(send("GET", path, token, null, fallbackMessage));
+    }
+
+    static String send(String method, String path, String token, JSONObject body,
+                       String fallbackMessage) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(BASE_URL + path).openConnection();
+        try {
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(15000);
+            if (body != null) {
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setDoOutput(true);
+                try (OutputStream outputStream = connection.getOutputStream()) {
+                    outputStream.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int statusCode = connection.getResponseCode();
+            boolean ok = statusCode >= 200 && statusCode < 300;
+            InputStream stream = ok ? connection.getInputStream() : connection.getErrorStream();
+            String text = stream == null ? "" : readResponse(stream);
+            if (!ok) throw new ApiException(statusCode, errorMessage(text, fallbackMessage));
+            return text;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    // Sends a form with photos (multipart/form-data), like a browser upload. Used for check
+    // deposits: textFields are plain fields, files are name -> JPEG bytes.
+    static JSONObject sendMultipart(String path, String token, java.util.Map<String, String> textFields,
+                                    java.util.Map<String, byte[]> files, String fallbackMessage) throws Exception {
+        String boundary = "----Team2Bank" + System.currentTimeMillis();
+        HttpURLConnection connection = (HttpURLConnection) new URL(BASE_URL + path).openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(30000);
+            connection.setDoOutput(true);
+            try (OutputStream out = connection.getOutputStream()) {
+                for (java.util.Map.Entry<String, String> field : textFields.entrySet()) {
+                    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + field.getKey()
+                            + "\"\r\n\r\n" + field.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
+                }
+                for (java.util.Map.Entry<String, byte[]> file : files.entrySet()) {
+                    out.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + file.getKey()
+                            + "\"; filename=\"" + file.getKey() + ".jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+                            .getBytes(StandardCharsets.UTF_8));
+                    out.write(file.getValue());
+                    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                }
+                out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            }
+            int statusCode = connection.getResponseCode();
+            boolean ok = statusCode >= 200 && statusCode < 300;
+            InputStream stream = ok ? connection.getInputStream() : connection.getErrorStream();
+            String text = stream == null ? "" : readResponse(stream);
+            if (!ok) throw new ApiException(statusCode, errorMessage(text, fallbackMessage));
+            return text.trim().isEmpty() ? new JSONObject() : new JSONObject(text);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    // The backend's "detail" can be text, {"field", "message"}, or a list of validation errors
+    static String errorMessage(String responseText, String fallbackMessage) {
+        try {
+            Object detail = new JSONObject(responseText).opt("detail");
+            if (detail instanceof String && !((String) detail).isEmpty()) return (String) detail;
+            if (detail instanceof JSONObject) return ((JSONObject) detail).optString("message", fallbackMessage);
+            if (detail instanceof JSONArray && ((JSONArray) detail).length() > 0) {
+                JSONObject first = ((JSONArray) detail).optJSONObject(0);
+                if (first != null) return first.optString("msg", fallbackMessage);
+            }
+        } catch (Exception notJson) {
+            // fall through
+        }
+        return fallbackMessage;
+    }
+
+    public static class TransferAccount {
+        public final int id;               // backend account id (used in the transfer request)
+        public final String name;          // "Everyday Checking"
+        public final String maskedNumber;  // "•••• 1234"
+        public final double balance;
+        public final String accountType;   // "checking" or "savings"
+        public final String status;        // "active", "inactive" or "closed"
+
+        public TransferAccount(int id, String name, String maskedNumber, double balance,
+                               String accountType, String status) {
+            this.id = id;
+            this.name = name;
+            this.maskedNumber = maskedNumber;
+            this.balance = balance;
+            this.accountType = accountType;
+            this.status = status;
+        }
+
+        public boolean isActive() {
+            return "active".equals(status);
+        }
+    }
+
+    public static class ExternalAccount {
+        public final int id;
+        public final String name;          // nickname or bank name
+        public final String maskedNumber;
+
+        public ExternalAccount(int id, String name, String maskedNumber) {
+            this.id = id;
+            this.name = name;
+            this.maskedNumber = maskedNumber;
+        }
     }
 
     private static String readResponse(InputStream inputStream)

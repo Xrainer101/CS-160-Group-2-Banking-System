@@ -1486,6 +1486,8 @@ function AppContent() {
                         element={
                           <Settings
                             {...shared}
+                            bankingLoading={bankingLoading}
+                            onUserUpdated={(profile) => setUser(userFromProfile(profile))}
                           />
                         }
                       />

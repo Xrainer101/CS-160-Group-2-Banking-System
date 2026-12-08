@@ -97,6 +97,21 @@ public class UserDAO {
         return null;
     }
 
+    public static User updateProfileName(int userId, String firstName, String lastName) {
+        String sql = "UPDATE users SET first_name = ?, last_name = ? WHERE user_id = ?";
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement statement = conn.prepareStatement(sql)) {
+            statement.setString(1, firstName);
+            statement.setString(2, lastName);
+            statement.setInt(3, userId);
+            if (statement.executeUpdate() != 1) return null;
+        } catch (SQLException e) {
+            System.out.println("Error updating user profile name: " + e.getMessage());
+            return null;
+        }
+        return getUserById(userId);
+    }
+
     public static User getUserByUsername(String targetUsername) {
         String sql = "SELECT user_id, username, first_name, last_name, email, phone_number, date_of_birth, password_hash, role, failed_login_attempts, lockout_until, created_at FROM users WHERE username = ?";
 
